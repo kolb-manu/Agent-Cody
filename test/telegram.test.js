@@ -96,6 +96,22 @@ test('formatAlert without the preview sends only title and status', () => {
   assert.equal(tg.formatAlert(perm, { includePreview: false }), 'web needs permission\nNeeds permission');
 });
 
+test('formatAlertHtml: title and status as text, body in a copyable <pre> block', () => {
+  assert.equal(tg.formatAlertHtml(doneNote), 'agent-cody finished\nFinished · 4m 12s\n<pre>All tests pass and the README is updated.</pre>');
+  assert.equal(tg.formatAlertHtml(doneNote, { includePreview: false }), 'agent-cody finished\nFinished · 4m 12s');
+});
+
+test('formatAlertHtml escapes HTML in the title and body', () => {
+  const n = { kind: 'permission', title: 'a <b> & c', body: 'x < y && z > w' };
+  assert.equal(tg.formatAlertHtml(n), 'a &lt;b&gt; &amp; c\nNeeds permission\n<pre>x &lt; y &amp;&amp; z &gt; w</pre>');
+});
+
+test('sendMessage with html: true sets parse_mode HTML', async () => {
+  const fetch = fakeFetch(ok({ message_id: 1 }));
+  await tg.sendMessage({ token: TOKEN, chatId: 42, text: '<pre>x</pre>', fetch, html: true });
+  assert.equal(fetch.calls[0].params.parse_mode, 'HTML');
+});
+
 test('status lines match the widget for every alert kind', () => {
   assert.equal(tg.statusLine({ kind: 'question' }), 'Needs your answer');
   assert.equal(tg.statusLine({ kind: 'done' }), 'Finished');

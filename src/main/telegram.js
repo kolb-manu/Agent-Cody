@@ -117,6 +117,18 @@ function formatAlert(n, { includePreview = true } = {}) {
   return lines.filter(Boolean).join('\n').slice(0, MAX_TEXT);
 }
 
+const escHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * Telegram HTML: title and status as normal text, then the notification body in a monospace
+ * block (a <pre> shows a "copy" button). Everything is escaped, so any text is safe.
+ */
+function formatAlertHtml(n, { includePreview = true } = {}) {
+  const head = [n.title || 'Agent Cody', statusLine(n)].filter(Boolean).map(escHtml).join('\n');
+  const body = includePreview && n.body ? String(n.body).slice(0, Math.max(0, MAX_TEXT - head.length - 20)) : '';
+  return body ? `${head}\n<pre>${escHtml(body)}</pre>` : head;
+}
+
 // ---------- Bot API ----------
 
 class TelegramError extends Error {
@@ -159,8 +171,10 @@ async function callApi({ token, method, params, fetch }) {
   throw classify(res.status || 0, body);
 }
 
-function sendMessage({ token, chatId, text, fetch }) {
-  return callApi({ token, method: 'sendMessage', fetch, params: { chat_id: chatId, text: String(text).slice(0, MAX_TEXT), link_preview_options: { is_disabled: true } } });
+function sendMessage({ token, chatId, text, fetch, html = false }) {
+  const params = { chat_id: chatId, text: String(text).slice(0, MAX_TEXT), link_preview_options: { is_disabled: true } };
+  if (html) params.parse_mode = 'HTML';
+  return callApi({ token, method: 'sendMessage', fetch, params });
 }
 
 /** Short polling, and never an offset: an offset would mark other people's /start messages as read. */
@@ -172,10 +186,10 @@ function getUpdates({ token, fetch }) {
  * Send once, retrying at most once: after ~5 s for network errors, after retry_after for 429.
  * Never throws. Returns { ok, result } or { ok: false, gone, error }.
  */
-async function sendWithRetry({ token, chatId, text, fetch, sleep = defaultSleep }) {
+async function sendWithRetry({ token, chatId, text, fetch, sleep = defaultSleep, html = false }) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return { ok: true, result: await sendMessage({ token, chatId, text, fetch }) };
+      return { ok: true, result: await sendMessage({ token, chatId, text, fetch, html }) };
     } catch (err) {
       const e = err instanceof TelegramError ? err : new TelegramError('other', redact(err && err.message, token));
       if (attempt === 0 && e.kind === 'network') { await sleep(NETWORK_RETRY_MS); continue; }
@@ -323,7 +337,7 @@ class TelegramService {
     if (!this.available || c.chatId == null || c.disconnected || c.enabled === false) return { sent: false };
     if (c.onlyWhenAway && this.idleSeconds() < AWAY_SECONDS) return { sent: false };
     const chatId = c.chatId;
-    const r = await sendWithRetry({ token: this.token, chatId, text: formatAlert(n, { includePreview: c.includePreview !== false }), fetch: this.fetch, sleep: this.sleep });
+    const r = await sendWithRetry({ token: this.token, chatId, text: formatAlertHtml(n, { includePreview: c.includePreview !== false }), html: true, fetch: this.fetch, sleep: this.sleep });
     if (r.ok) return { sent: true };
     // Only mark disconnected if it's still the same chat (the user may have reconnected meanwhile).
     if (r.gone && this._cfg().chatId === chatId) this._save({ disconnected: true });
@@ -335,6 +349,6 @@ class TelegramService {
 module.exports = {
   BOT_USERNAME, CONFIG_FILE, AWAY_SECONDS, CONFIRM_TEXT, TEST_TEXT,
   loadToken, redact, newCode, startLink, findStartChat, parseChatId, displayName,
-  statusLine, formatAlert, sendMessage, getUpdates, sendWithRetry, classify, errorMessage,
+  statusLine, formatAlert, formatAlertHtml, sendMessage, getUpdates, sendWithRetry, classify, errorMessage,
   TelegramError, TelegramService,
 };
